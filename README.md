@@ -348,7 +348,7 @@ two apart, rather than waiting for an acceptance that is never coming.
 
 **BTC/CBTC Bridge**: The mint/redeem flow allows you to bridge between native Bitcoin and CBTC tokens:
 
-- **Minting**: Create deposit account → Get BTC address → Send BTC → Attestor network confirms (6+ blocks) → CBTC automatically minted
+- **Minting**: Create deposit account → Get BTC address → Send BTC → Attestor network confirms (3+ blocks) → CBTC automatically minted
 - **Redeeming**: Burn CBTC → Create withdraw request → Attestor network sends BTC
 
 See the [examples README](examples/README.md) for detailed usage instructions.
@@ -409,7 +409,7 @@ The mint/redeem functionality allows you to bridge between native Bitcoin and CB
 1. Create a deposit account with the `mint_redeem` module
 2. Receive a unique BTC deposit address from the attestor
 3. Send BTC to that address (external to this library)
-4. Attestor network monitors and confirms your deposit (6+ blocks)
+4. Attestor network monitors and confirms your deposit (3+ blocks)
 5. Attestors automatically mint CBTC tokens to your party
 
 **Example**:

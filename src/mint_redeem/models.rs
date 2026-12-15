@@ -60,7 +60,10 @@ pub struct AccountContractRuleSet {
 pub struct TokenStandardContracts {
     pub burn_mint_factory: ContractInfo,
     pub instrument_configuration: ContractInfo,
-    pub issuer_credential: ContractInfo,
+    /// Deprecated. The API may omit this field, and no burn uses it: the
+    /// token rules require no issuer credential.
+    #[serde(default)]
+    pub issuer_credential: Option<ContractInfo>,
 }
 
 /// Response from the Bitsafe API bitcoin-address endpoint

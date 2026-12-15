@@ -154,6 +154,5 @@ mod tests {
 
         assert!(!contracts.burn_mint_factory.contract_id.is_empty());
         assert!(!contracts.instrument_configuration.contract_id.is_empty());
-        assert!(!contracts.issuer_credential.contract_id.is_empty());
     }
 }

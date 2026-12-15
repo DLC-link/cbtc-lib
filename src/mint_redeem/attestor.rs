@@ -134,24 +134,154 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn bitcoin_address_parses_without_the_attestor_vote_counters() {
-        let parsed: BitcoinAddressOnly =
-            serde_json::from_value(json!({"bitcoin_address": "bc1qaddress"})).unwrap();
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread::{self, JoinHandle};
 
-        assert_eq!(parsed.bitcoin_address, "bc1qaddress");
+    /// Stand in for the BitSafe API: answer one request on a local port with
+    /// `status` and `body`. The handle returns the request line that was sent.
+    fn fake_api(status: &'static str, body: serde_json::Value) -> (String, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut chunk).unwrap();
+                assert!(n > 0, "client closed before sending a full request");
+                head.extend_from_slice(&chunk[..n]);
+            }
+            let body = body.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let head = String::from_utf8(head).unwrap();
+            head.lines().next().unwrap().to_string()
+        });
+        (url, handle)
     }
 
-    #[test]
-    fn bitcoin_address_parses_with_the_attestor_vote_counters() {
-        let parsed: BitcoinAddressOnly = serde_json::from_value(json!({
-            "bitcoin_address": "bc1qaddress",
-            "attestors_requested": 5,
-            "attestors_responded": 4,
-        }))
-        .unwrap();
+    fn info(cid: &str) -> serde_json::Value {
+        json!({
+            "contract_id": cid,
+            "template_id": format!("pkg:{cid}"),
+            "created_event_blob": format!("blob-{cid}"),
+        })
+    }
 
-        assert_eq!(parsed.bitcoin_address, "bc1qaddress");
+    #[tokio::test]
+    async fn get_bitcoin_address_works_when_the_api_sends_only_the_address() {
+        let (url, api) = fake_api("200 OK", json!({"bitcoin_address": "bc1qaddress"}));
+
+        let address = get_bitcoin_address(&url, "acct-1").await;
+
+        assert_eq!(address, Ok("bc1qaddress".to_string()));
+        assert_eq!(
+            api.join().unwrap(),
+            "GET /cbtc/v1/bitcoin-address/acct-1 HTTP/1.1"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_bitcoin_address_works_when_the_api_also_sends_the_vote_counters() {
+        let (url, api) = fake_api(
+            "200 OK",
+            json!({
+                "bitcoin_address": "bc1qaddress",
+                "attestors_requested": 5,
+                "attestors_responded": 4,
+            }),
+        );
+
+        let address = get_bitcoin_address(&url, "acct-1").await;
+
+        assert_eq!(address, Ok("bc1qaddress".to_string()));
+        api.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_bitcoin_address_fails_when_the_address_is_missing() {
+        let (url, api) = fake_api(
+            "200 OK",
+            json!({"attestors_requested": 5, "attestors_responded": 4}),
+        );
+
+        let error = get_bitcoin_address(&url, "acct-1").await.unwrap_err();
+
+        assert_eq!(
+            error,
+            "Failed to parse response: error decoding response body"
+        );
+        api.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_bitcoin_address_fails_on_an_http_error_status() {
+        // A valid-looking body must not hide the error status.
+        let (url, api) = fake_api(
+            "503 Service Unavailable",
+            json!({"bitcoin_address": "bc1qaddress"}),
+        );
+
+        let error = get_bitcoin_address(&url, "acct-1").await.unwrap_err();
+
+        assert_eq!(
+            error,
+            "Bitsafe API returned error status: 503 Service Unavailable"
+        );
+        api.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_token_standard_contracts_accepts_a_null_issuer_credential() {
+        let (url, api) = fake_api(
+            "200 OK",
+            json!({
+                "burn_mint_factory": info("00factory"),
+                "instrument_configuration": info("00config"),
+                "issuer_credential": null,
+            }),
+        );
+
+        let contracts = get_token_standard_contracts(&url).await.unwrap();
+
+        assert_eq!(contracts.burn_mint_factory.contract_id, "00factory");
+        assert_eq!(contracts.burn_mint_factory.template_id, "pkg:00factory");
+        assert_eq!(
+            contracts.burn_mint_factory.created_event_blob,
+            "blob-00factory"
+        );
+        assert_eq!(contracts.instrument_configuration.contract_id, "00config");
+        assert!(contracts.issuer_credential.is_none());
+        assert_eq!(
+            api.join().unwrap(),
+            "GET /cbtc/v1/token-standard-contracts HTTP/1.1"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_token_standard_contracts_keeps_an_issuer_credential_the_api_still_sends() {
+        let (url, api) = fake_api(
+            "200 OK",
+            json!({
+                "burn_mint_factory": info("00factory"),
+                "instrument_configuration": info("00config"),
+                "issuer_credential": info("00credential"),
+            }),
+        );
+
+        let contracts = get_token_standard_contracts(&url).await.unwrap();
+
+        let credential = contracts.issuer_credential.expect("credential was sent");
+        assert_eq!(credential.contract_id, "00credential");
+        assert_eq!(credential.template_id, "pkg:00credential");
+        assert_eq!(credential.created_event_blob, "blob-00credential");
+        api.join().unwrap();
     }
 
     #[tokio::test]

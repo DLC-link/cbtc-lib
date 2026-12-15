@@ -1061,4 +1061,78 @@ mod withdraw_submission_tests {
             "the burn must not carry the issuer credential: {request}"
         );
     }
+    /// Everything in the burn except the issuer credential must match what
+    /// the burn sent before the credential was dropped. The expected JSON is
+    /// the pre-change command with only the credential removed.
+    #[test]
+    fn burn_command_is_unchanged_apart_from_the_issuer_credential() {
+        let contracts: TokenStandardContracts = serde_json::from_value(json!({
+            "burn_mint_factory": info("00factory"),
+            "instrument_configuration": info("00config"),
+            "issuer_credential": info("00credential"),
+        }))
+        .unwrap();
+        let params = SubmitWithdrawParams {
+            holding_contract_ids: vec!["00holding1".to_string(), "00holding2".to_string()],
+            credential_cids: Some(vec!["00holdercredential".to_string()]),
+            ..params()
+        };
+
+        let submission =
+            build_withdraw_submission(&params, &contracts, "cmd-test".to_string()).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&submission).unwrap(),
+            json!({
+                "actAs": ["alice::1220cc"],
+                "commandId": "cmd-test",
+                "disclosedContracts": [
+                    {
+                        "templateId": "pkg:00factory",
+                        "contractId": "00factory",
+                        "createdEventBlob": "blob-00factory",
+                        "synchronizerId": "",
+                    },
+                    {
+                        "templateId": "pkg:00config",
+                        "contractId": "00config",
+                        "createdEventBlob": "blob-00config",
+                        "synchronizerId": "",
+                    },
+                ],
+                "commands": [{
+                    "ExerciseCommand": {
+                        "templateId": "#cbtc:CBTC.WithdrawAccount:CBTCWithdrawAccount",
+                        "contractId": "00account",
+                        "choice": "CBTCWithdrawAccount_Withdraw",
+                        "choiceArgument": {
+                            "tokens": ["00holding1", "00holding2"],
+                            "amount": "0.001",
+                            "burnMintFactoryCid": "00factory",
+                            "credentialCids": ["00holdercredential"],
+                            "extraArgs": {
+                                "context": {
+                                    "values": {
+                                        "utility.digitalasset.com/instrument-configuration": {
+                                            "tag": "AV_ContractId",
+                                            "value": "00config",
+                                        },
+                                        "utility.digitalasset.com/issuer-credentials": {
+                                            "tag": "AV_List",
+                                            "value": [],
+                                        },
+                                    },
+                                },
+                                "meta": {
+                                    "values": {
+                                        "splice.lfdecentralizedtrust.org/reason": "CBTC withdrawal",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }],
+            })
+        );
+    }
 }

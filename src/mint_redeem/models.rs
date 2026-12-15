@@ -70,7 +70,10 @@ pub struct TokenStandardContracts {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BitcoinAddressResponse {
     pub bitcoin_address: String,
+    /// Deprecated. BitSafe's API is dropping these counters. They read 0 when absent.
+    #[serde(default)]
     pub attestors_requested: u32,
+    #[serde(default)]
     pub attestors_responded: u32,
 }
 
@@ -334,6 +337,16 @@ mod tests {
 
     fn d(s: &str) -> DamlDecimal {
         DamlDecimal::parse(s).unwrap()
+    }
+
+    #[test]
+    fn bitcoin_address_response_parses_without_the_vote_counters() {
+        let parsed: BitcoinAddressResponse =
+            serde_json::from_value(serde_json::json!({"bitcoin_address": "bc1qaddress"})).unwrap();
+
+        assert_eq!(parsed.bitcoin_address, "bc1qaddress");
+        assert_eq!(parsed.attestors_requested, 0);
+        assert_eq!(parsed.attestors_responded, 0);
     }
 
     #[test]

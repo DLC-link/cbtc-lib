@@ -8,11 +8,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.10.1] - 2026-12-15
 
+Upgrade before BitSafe's API drops two deprecated fields. After that,
+`submit_withdraw` and `get_bitcoin_address` in 0.10.0 and earlier fail. To
+upgrade, change `tag = "v0.10.0"` to `tag = "v0.10.1"`. Most users need no
+other code change.
+
 ### Changed — breaking
 
 - `TokenStandardContracts.issuer_credential` moves from `ContractInfo` to
   `Option<ContractInfo>`. The field is deprecated and not used. It parses
-  when the BitSafe API sends it and when the API omits it.
+  when the BitSafe API sends it and when the API omits it. Only code that
+  reads this field breaks. Handle `None`, or stop reading the field.
 
 ### Fixed
 
@@ -20,14 +26,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   BitSafe API. The burn does not disclose it, and it sends an empty
   `utility.digitalasset.com/issuer-credentials` list. The token rules
   require no issuer credential.
-- BitSafe's API will soon drop `issuer_credential`. From then on,
-  `submit_withdraw` in 0.10.0 and earlier fails to parse the API response.
-  Upgrade to 0.10.1 before that change.
 - `get_bitcoin_address` reads only `bitcoin_address` from the BitSafe API.
   BitSafe's API will soon drop the `attestors_requested` and
-  `attestors_responded` vote counters. 0.10.0 and earlier fail to parse a
-  response without them. The public `BitcoinAddressResponse` type does not
-  change.
+  `attestors_responded` vote counters. `BitcoinAddressResponse` now parses
+  without them, and its counters read 0 when they are absent.
+- `get_bitcoin_address` returns an error when the API sends an empty or
+  blank `bitcoin_address`.
 
 ## [0.10.0] - 2026-11-23
 

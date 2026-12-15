@@ -48,6 +48,10 @@ pub async fn get_bitcoin_address(api_url: &str, account_id: &str) -> Result<Stri
         .await
         .map_err(|e| format!("Failed to parse response: {}", e))?;
 
+    if bitcoin_address_response.bitcoin_address.trim().is_empty() {
+        return Err("Bitsafe API returned an empty bitcoin_address".to_string());
+    }
+
     Ok(bitcoin_address_response.bitcoin_address)
 }
 
@@ -218,6 +222,18 @@ mod tests {
             "Failed to parse response: error decoding response body"
         );
         api.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_bitcoin_address_fails_when_the_address_is_empty_or_blank() {
+        for blank in ["", "   "] {
+            let (url, api) = fake_api("200 OK", json!({"bitcoin_address": blank}));
+
+            let error = get_bitcoin_address(&url, "acct-1").await.unwrap_err();
+
+            assert_eq!(error, "Bitsafe API returned an empty bitcoin_address");
+            api.join().unwrap();
+        }
     }
 
     #[tokio::test]

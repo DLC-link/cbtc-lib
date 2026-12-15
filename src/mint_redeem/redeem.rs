@@ -404,9 +404,35 @@ pub async fn submit_withdraw(params: SubmitWithdrawParams) -> Result<WithdrawAcc
     // Generate a random command ID
     let command_id = format!("cmd-{}", uuid::Uuid::new_v4());
 
-    // Build disclosed contracts - include withdraw account and all token standard contracts
+    let submission_request = build_withdraw_submission(&params, &token_contracts, command_id)?;
+
+    // Submit the transaction
+    let response_raw = submit::wait_for_transaction(submit::Params {
+        ledger_host: params.ledger_host.clone(),
+        access_token: params.access_token.clone(),
+        request: submission_request,
+    })
+    .await?;
+
+    // Parse the response to extract the updated WithdrawAccount
+    let response: JsSubmitAndWaitForTransactionResponse = serde_json::from_str(&response_raw)
+        .map_err(|e| format!("Failed to parse submit response: {}", e))?;
+
+    parse_submit_withdraw_response(&response)
+}
+
+/// Build the ledger submission that burns the holdings for [`submit_withdraw`].
+///
+/// The burn discloses the burn-mint factory and the instrument configuration
+/// only. The issuer-credentials context entry is an empty list: the token
+/// rules require no issuer credential, and the API's deprecated
+/// `issuer_credential` is never used.
+fn build_withdraw_submission(
+    params: &SubmitWithdrawParams,
+    token_contracts: &TokenStandardContracts,
+    command_id: String,
+) -> Result<submission::Submission, String> {
     let disclosed_contracts = vec![
-        // Withdraw account being exercised
         DisclosedContract {
             contract_id: token_contracts.burn_mint_factory.contract_id.clone(),
             created_event_blob: token_contracts.burn_mint_factory.created_event_blob.clone(),
@@ -420,12 +446,6 @@ pub async fn submit_withdraw(params: SubmitWithdrawParams) -> Result<WithdrawAcc
                 .created_event_blob
                 .clone(),
             template_id: Some(token_contracts.instrument_configuration.template_id.clone()),
-            synchronizer_id: String::new(),
-        },
-        DisclosedContract {
-            contract_id: token_contracts.issuer_credential.contract_id.clone(),
-            created_event_blob: token_contracts.issuer_credential.created_event_blob.clone(),
-            template_id: Some(token_contracts.issuer_credential.template_id.clone()),
             synchronizer_id: String::new(),
         },
     ];
@@ -442,16 +462,9 @@ pub async fn submit_withdraw(params: SubmitWithdrawParams) -> Result<WithdrawAcc
         }),
     );
 
-    // Add issuer credentials as a list
     context_values.insert(
         "utility.digitalasset.com/issuer-credentials".to_string(),
-        json!({
-            "tag": "AV_List",
-            "value": [{
-                "tag": "AV_ContractId",
-                "value": token_contracts.issuer_credential.contract_id
-            }]
-        }),
+        json!({"tag": "AV_List", "value": []}),
     );
 
     let extra_args = json!({
@@ -509,29 +522,14 @@ pub async fn submit_withdraw(params: SubmitWithdrawParams) -> Result<WithdrawAcc
         },
     };
 
-    // Build submission request
-    let submission_request = submission::Submission {
+    Ok(submission::Submission {
         act_as: vec![params.party.clone()],
         read_as: None,
         command_id,
         disclosed_contracts,
         commands: vec![submission::Command::ExerciseCommand(exercise_command)],
         ..Default::default()
-    };
-
-    // Submit the transaction
-    let response_raw = submit::wait_for_transaction(submit::Params {
-        ledger_host: params.ledger_host.clone(),
-        access_token: params.access_token.clone(),
-        request: submission_request,
     })
-    .await?;
-
-    // Parse the response to extract the updated WithdrawAccount
-    let response: JsSubmitAndWaitForTransactionResponse = serde_json::from_str(&response_raw)
-        .map_err(|e| format!("Failed to parse submit response: {}", e))?;
-
-    parse_submit_withdraw_response(&response)
 }
 
 /// List all withdraw requests for a party
@@ -973,5 +971,168 @@ mod holding_selection_tests {
         let error = select_holdings(&contracts, &cbtc()).unwrap_err();
 
         assert_eq!(error, "Missing 'label' field");
+    }
+}
+
+#[cfg(test)]
+mod withdraw_submission_tests {
+    //! The burn built from a `token-standard-contracts` API response. The
+    //! API's deprecated `issuer_credential` may be present or absent; the burn
+    //! never uses it.
+
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn info(cid: &str) -> Value {
+        json!({
+            "contract_id": cid,
+            "template_id": format!("pkg:{cid}"),
+            "created_event_blob": format!("blob-{cid}"),
+        })
+    }
+
+    fn params() -> SubmitWithdrawParams {
+        SubmitWithdrawParams {
+            ledger_host: "https://participant.example.com".to_string(),
+            party: "alice::1220cc".to_string(),
+            user_name: "alice".to_string(),
+            access_token: "token".to_string(),
+            api_url: "https://api.example.com".to_string(),
+            withdraw_account_contract_id: "00account".to_string(),
+            amount: common::decimal::DamlDecimal::parse("0.001").unwrap(),
+            holding_contract_ids: vec!["00holding".to_string()],
+            credential_cids: None,
+        }
+    }
+
+    /// Parse the API response and serialize the burn exactly as the ledger
+    /// receives it.
+    fn burn_request(response: Value) -> Value {
+        let contracts: TokenStandardContracts =
+            serde_json::from_value(response).expect("API response must parse");
+        let submission =
+            build_withdraw_submission(&params(), &contracts, "cmd-test".to_string()).unwrap();
+        serde_json::to_value(&submission).unwrap()
+    }
+
+    fn assert_burn_needs_no_issuer_credential(request: &Value) {
+        let disclosed: Vec<&str> = request["disclosedContracts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["contractId"].as_str().unwrap())
+            .collect();
+        assert_eq!(disclosed, vec!["00factory", "00config"]);
+
+        let argument = &request["commands"][0]["ExerciseCommand"]["choiceArgument"];
+        assert_eq!(argument["burnMintFactoryCid"], json!("00factory"));
+        let context = &argument["extraArgs"]["context"]["values"];
+        assert_eq!(
+            context["utility.digitalasset.com/instrument-configuration"],
+            json!({"tag": "AV_ContractId", "value": "00config"})
+        );
+        assert_eq!(
+            context["utility.digitalasset.com/issuer-credentials"],
+            json!({"tag": "AV_List", "value": []})
+        );
+    }
+
+    #[test]
+    fn burn_builds_from_a_response_without_the_deprecated_issuer_credential() {
+        let request = burn_request(json!({
+            "burn_mint_factory": info("00factory"),
+            "instrument_configuration": info("00config"),
+        }));
+
+        assert_burn_needs_no_issuer_credential(&request);
+    }
+
+    #[test]
+    fn burn_ignores_the_deprecated_issuer_credential_when_the_response_has_it() {
+        let request = burn_request(json!({
+            "burn_mint_factory": info("00factory"),
+            "instrument_configuration": info("00config"),
+            "issuer_credential": info("00credential"),
+        }));
+
+        assert_burn_needs_no_issuer_credential(&request);
+        assert!(
+            !request.to_string().contains("00credential"),
+            "the burn must not carry the issuer credential: {request}"
+        );
+    }
+    /// Everything in the burn except the issuer credential must match what
+    /// the burn sent before the credential was dropped. The expected JSON is
+    /// the pre-change command with only the credential removed.
+    #[test]
+    fn burn_command_is_unchanged_apart_from_the_issuer_credential() {
+        let contracts: TokenStandardContracts = serde_json::from_value(json!({
+            "burn_mint_factory": info("00factory"),
+            "instrument_configuration": info("00config"),
+            "issuer_credential": info("00credential"),
+        }))
+        .unwrap();
+        let params = SubmitWithdrawParams {
+            holding_contract_ids: vec!["00holding1".to_string(), "00holding2".to_string()],
+            credential_cids: Some(vec!["00holdercredential".to_string()]),
+            ..params()
+        };
+
+        let submission =
+            build_withdraw_submission(&params, &contracts, "cmd-test".to_string()).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&submission).unwrap(),
+            json!({
+                "actAs": ["alice::1220cc"],
+                "commandId": "cmd-test",
+                "disclosedContracts": [
+                    {
+                        "templateId": "pkg:00factory",
+                        "contractId": "00factory",
+                        "createdEventBlob": "blob-00factory",
+                        "synchronizerId": "",
+                    },
+                    {
+                        "templateId": "pkg:00config",
+                        "contractId": "00config",
+                        "createdEventBlob": "blob-00config",
+                        "synchronizerId": "",
+                    },
+                ],
+                "commands": [{
+                    "ExerciseCommand": {
+                        "templateId": "#cbtc:CBTC.WithdrawAccount:CBTCWithdrawAccount",
+                        "contractId": "00account",
+                        "choice": "CBTCWithdrawAccount_Withdraw",
+                        "choiceArgument": {
+                            "tokens": ["00holding1", "00holding2"],
+                            "amount": "0.001",
+                            "burnMintFactoryCid": "00factory",
+                            "credentialCids": ["00holdercredential"],
+                            "extraArgs": {
+                                "context": {
+                                    "values": {
+                                        "utility.digitalasset.com/instrument-configuration": {
+                                            "tag": "AV_ContractId",
+                                            "value": "00config",
+                                        },
+                                        "utility.digitalasset.com/issuer-credentials": {
+                                            "tag": "AV_List",
+                                            "value": [],
+                                        },
+                                    },
+                                },
+                                "meta": {
+                                    "values": {
+                                        "splice.lfdecentralizedtrust.org/reason": "CBTC withdrawal",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }],
+            })
+        );
     }
 }

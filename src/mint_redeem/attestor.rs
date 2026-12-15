@@ -1,6 +1,13 @@
-use crate::mint_redeem::models::{
-    AccountContractRuleSet, BitcoinAddressResponse, TokenStandardContracts,
-};
+use crate::mint_redeem::models::{AccountContractRuleSet, TokenStandardContracts};
+use serde::Deserialize;
+
+/// The one field of the bitcoin-address response that
+/// [`get_bitcoin_address`] reads. The API's attestor vote counters are
+/// ignored, so the call keeps working when the API drops them.
+#[derive(Deserialize)]
+struct BitcoinAddressOnly {
+    bitcoin_address: String,
+}
 
 /// Get the Bitcoin address for a deposit or withdraw account
 ///
@@ -36,7 +43,7 @@ pub async fn get_bitcoin_address(api_url: &str, account_id: &str) -> Result<Stri
         ));
     }
 
-    let bitcoin_address_response: BitcoinAddressResponse = response
+    let bitcoin_address_response: BitcoinAddressOnly = response
         .json()
         .await
         .map_err(|e| format!("Failed to parse response: {}", e))?;
@@ -125,6 +132,27 @@ pub async fn get_token_standard_contracts(api_url: &str) -> Result<TokenStandard
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bitcoin_address_parses_without_the_attestor_vote_counters() {
+        let parsed: BitcoinAddressOnly =
+            serde_json::from_value(json!({"bitcoin_address": "bc1qaddress"})).unwrap();
+
+        assert_eq!(parsed.bitcoin_address, "bc1qaddress");
+    }
+
+    #[test]
+    fn bitcoin_address_parses_with_the_attestor_vote_counters() {
+        let parsed: BitcoinAddressOnly = serde_json::from_value(json!({
+            "bitcoin_address": "bc1qaddress",
+            "attestors_requested": 5,
+            "attestors_responded": 4,
+        }))
+        .unwrap();
+
+        assert_eq!(parsed.bitcoin_address, "bc1qaddress");
+    }
 
     #[tokio::test]
     #[ignore = "needs live devnet; run with --ignored"]

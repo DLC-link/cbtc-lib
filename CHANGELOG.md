@@ -23,6 +23,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - BitSafe's API will soon drop `issuer_credential`. From then on,
   `submit_withdraw` in 0.10.0 and earlier fails to parse the API response.
   Upgrade to 0.10.1 before that change.
+- `get_bitcoin_address` reads only `bitcoin_address` from the BitSafe API.
+  BitSafe's API will soon drop the `attestors_requested` and
+  `attestors_responded` vote counters. 0.10.0 and earlier fail to parse a
+  response without them. The public `BitcoinAddressResponse` type does not
+  change.
 
 ## [0.10.0] - 2026-11-23
 

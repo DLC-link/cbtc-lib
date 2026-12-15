@@ -95,11 +95,11 @@ Add to your `Cargo.toml`:
 # needs no canton-lib dependency for the Token Standard types. If you add
 # one, pin the same revision: a different pin makes Cargo build two `common`
 # packages, and then cbtc::DamlDecimal and common::decimal::DamlDecimal differ.
-cbtc = { git = "ssh://git@github.com/DLC-link/cbtc-lib", tag = "v0.10.0" }
+cbtc = { git = "ssh://git@github.com/DLC-link/cbtc-lib", tag = "v0.10.1" }
 keycloak = { git = "ssh://git@github.com/DLC-link/canton-lib", tag = "v0.12.0" }
 ```
 
-`cbtc` v0.10.0 pins `canton-lib` at `v0.12.0`, so the `keycloak` pin above names
+`cbtc` v0.10.1 pins `canton-lib` at `v0.12.0`, so the `keycloak` pin above names
 that same tag. Pinning a different tag or a revision here builds two `common`
 packages.
 
@@ -208,10 +208,10 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cbtc = { git = "ssh://git@github.com/DLC-link/cbtc-lib", tag = "v0.10.0" }
+cbtc = { git = "ssh://git@github.com/DLC-link/cbtc-lib", tag = "v0.10.1" }
 ```
 
-`cbtc-lib` is released as `v0.10.0`.
+`cbtc-lib` is released as `v0.10.1`.
 
 Or for local development:
 

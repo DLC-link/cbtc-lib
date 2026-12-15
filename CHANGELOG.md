@@ -6,6 +6,24 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-15
+
+### Changed — breaking
+
+- `TokenStandardContracts.issuer_credential` moves from `ContractInfo` to
+  `Option<ContractInfo>`. The field is deprecated and not used. It parses
+  when the BitSafe API sends it and when the API omits it.
+
+### Fixed
+
+- `submit_withdraw` no longer uses the deprecated `issuer_credential` of the
+  BitSafe API. The burn does not disclose it, and it sends an empty
+  `utility.digitalasset.com/issuer-credentials` list. The token rules
+  require no issuer credential.
+- BitSafe's API will soon drop `issuer_credential`. From then on,
+  `submit_withdraw` in 0.10.0 and earlier fails to parse the API response.
+  Upgrade to 0.10.1 before that change.
+
 ## [0.10.0] - 2026-11-23
 
 ### Deprecated
